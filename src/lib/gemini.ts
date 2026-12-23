@@ -3,7 +3,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 import { ApiError } from "@/lib/api/errors";
+import { positiveInt } from "@/lib/env";
 import { Limiter, LimiterBusyError } from "@/lib/limiter";
+import { metrics } from "@/lib/metrics";
 
 type Failure =
   | "timeout"
@@ -37,13 +39,14 @@ const aiUnavailable = () =>
 export type GeminiOptions = {
   apiKey: string | undefined;
   model: string;
+  fallbackModel?: string; // used when `model` is overloaded, if the request allows it
   maxConcurrent: number; // calls running at once in this app process
   maxQueued: number; // calls allowed to wait for a free slot
   maxAttempts: number; // first try plus retries
   attemptTimeoutMs: number; // limit for one call
   totalTimeoutMs: number; // limit for everything: waiting, calls and retries
   baseDelayMs: number; // first retry delay; doubles each time
-  baseUrl?: string; // tests point this at a fake Gemini server
+  baseUrl?: string; // tests and load tests point this at a fake Gemini server
 };
 
 export function createGemini(options: GeminiOptions) {
@@ -61,6 +64,7 @@ export function createGemini(options: GeminiOptions) {
     instructions: string;
     input: string;
     schema: T;
+    allowFallback?: boolean; // off for scoring, so one model grades every answer
   }): Promise<z.output<T>> {
     const { operation, schema } = request;
     if (!client) {
@@ -71,6 +75,7 @@ export function createGemini(options: GeminiOptions) {
     const jsonSchema = z.toJSONSchema(schema);
     delete jsonSchema.$schema;
     const deadline = Date.now() + options.totalTimeoutMs;
+    let model = options.model;
 
     for (let attempt = 1; ; attempt++) {
       const queuedAt = Date.now();
@@ -83,7 +88,7 @@ export function createGemini(options: GeminiOptions) {
           startedAt = Date.now();
           return client.interactions.create(
             {
-              model: options.model,
+              model,
               store: false, // do not keep students' answers for later retrieval
               system_instruction: request.instructions,
               input: request.input,
@@ -108,6 +113,7 @@ export function createGemini(options: GeminiOptions) {
         if (output?.success) {
           log({
             operation,
+            model,
             attempt,
             outcome: "ok",
             queueMs: startedAt - queuedAt,
@@ -119,7 +125,7 @@ export function createGemini(options: GeminiOptions) {
         failure = "malformed_output";
       } catch (error) {
         if (error instanceof LimiterBusyError) {
-          log({ operation, attempt, outcome: "queue_busy", queueMs: Date.now() - queuedAt });
+          log({ operation, model, attempt, outcome: "queue_busy", queueMs: Date.now() - queuedAt });
           throw aiBusy();
         }
         failure = classify(error);
@@ -128,6 +134,7 @@ export function createGemini(options: GeminiOptions) {
 
       log({
         operation,
+        model,
         attempt,
         outcome: failure,
         queueMs: startedAt - queuedAt,
@@ -135,6 +142,14 @@ export function createGemini(options: GeminiOptions) {
         retryAfterMs: retryAfterMs || undefined,
       });
       if (!RETRYABLE.includes(failure)) throw aiUnavailable();
+
+      // The backup model has its own capacity, so the main model's requested
+      // wait does not apply to it.
+      const overloaded = ["rate_limited", "server_error", "timeout"].includes(failure);
+      if (request.allowFallback && options.fallbackModel && overloaded && model === options.model) {
+        model = options.fallbackModel;
+        retryAfterMs = 0;
+      }
 
       // Wait longer after each failure. The random part stops many failed
       // requests from all retrying at the same moment.
@@ -148,18 +163,25 @@ export function createGemini(options: GeminiOptions) {
   }
 
   /** Never logs prompts, answers or error messages: they may hold student data. */
-  function log(fields: Record<string, unknown>) {
+  function log(fields: {
+    operation: string;
+    outcome: Failure | "ok" | "queue_busy";
+    queueMs?: number;
+    durationMs?: number;
+    [other: string]: unknown;
+  }) {
+    metrics.aiCall(fields.outcome, fields.queueMs ?? 0, fields.durationMs);
     console[fields.outcome === "ok" ? "log" : "warn"](
       JSON.stringify({
         time: new Date().toISOString(),
         event: "gemini",
-        model: options.model,
         ...fields,
       }),
     );
   }
 
-  return { generateJson };
+  /** Calls running and waiting right now, and the limits for both. */
+  return { generateJson, stats: () => ({ queue: limiter.stats }) };
 }
 
 function parseJson(text: string | undefined): unknown {
@@ -195,14 +217,6 @@ function bodyOf(error: unknown): string {
   return typeof body === "string" ? body : (JSON.stringify(body) ?? "");
 }
 
-function positiveInt(name: string, fallback: number) {
-  const value = Number(process.env[name] || fallback);
-  if (!Number.isInteger(value) || value < 1) {
-    throw new Error(`${name} must be a positive whole number.`);
-  }
-  return value;
-}
-
 // Next.js can load a module more than once, so the shared instance lives on
 // globalThis. Otherwise each copy would have its own concurrency limit.
 const globalForGemini = globalThis as unknown as {
@@ -214,11 +228,13 @@ export function getGemini() {
   return (globalForGemini.gemini ??= createGemini({
     apiKey: process.env.GEMINI_API_KEY,
     model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+    fallbackModel: process.env.GEMINI_FALLBACK_MODEL || "gemini-helium",
     maxConcurrent: positiveInt("GEMINI_MAX_CONCURRENCY", 8),
     maxQueued: positiveInt("GEMINI_MAX_QUEUE", 200),
     maxAttempts: 3,
     attemptTimeoutMs: 15_000,
     totalTimeoutMs: 30_000,
     baseDelayMs: 500,
+    baseUrl: process.env.GEMINI_BASE_URL || undefined,
   }));
 }

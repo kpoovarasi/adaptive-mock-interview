@@ -2,6 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import type { z } from "zod";
+import { metrics } from "@/lib/metrics";
 import { ApiError, prismaCode, toApiError } from "./errors";
 
 /**
@@ -33,6 +34,8 @@ export function route<Params = unknown>(
 
     response.headers.set("x-request-id", requestId);
     response.headers.set("cache-control", "no-store");
+    const durationMs = performance.now() - start;
+    metrics.request(request.method, request.nextUrl.pathname, response.status, durationMs);
     console[response.status >= 500 ? "error" : "log"](
       JSON.stringify({
         time: new Date().toISOString(),
@@ -40,7 +43,7 @@ export function route<Params = unknown>(
         method: request.method,
         path: request.nextUrl.pathname,
         status: response.status,
-        durationMs: Math.round(performance.now() - start),
+        durationMs: Math.round(durationMs),
         ...failure,
       }),
     );

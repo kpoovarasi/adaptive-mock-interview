@@ -25,11 +25,14 @@ export function prismaCode(error: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+// pg throws these as plain errors with no code, so the message is all we have.
+const PG_TIMEOUTS = [
+  "timeout exceeded when trying to connect", // every pooled connection is busy
+  "Connection terminated due to connection timeout", // a new connection took too long
+];
+
 function isDatabaseUnavailable(error: unknown) {
-  // When every pooled connection is busy, pg throws a plain error with no code.
-  if (error instanceof Error && error.message === "timeout exceeded when trying to connect") {
-    return true;
-  }
+  if (error instanceof Error && PG_TIMEOUTS.includes(error.message)) return true;
   const code = prismaCode(error);
   if (!code) return false;
   // P1xxx = cannot connect; P2024/P2028 = no free connection or transaction in time.

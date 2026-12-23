@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGemini, type GeminiOptions } from "@/lib/gemini";
-import { generatedEvaluationSchema, generatedQuestionsSchema } from "@/lib/validation/ai-schemas";
+import { generatedEvaluationSchema, questionsSchemaFor } from "@/lib/validation/ai-schemas";
 
 // A local stand-in for Google's server. The real SDK talks to it over HTTP.
 type Reply =
@@ -65,7 +65,7 @@ const evaluation = {
   improvementPoints: ["Give an example"],
 };
 
-function ask(overrides: Partial<GeminiOptions> = {}) {
+function ask(overrides: Partial<GeminiOptions> = {}, allowFallback = false) {
   return createGemini({
     apiKey: "test-key",
     model: "test-model",
@@ -82,6 +82,7 @@ function ask(overrides: Partial<GeminiOptions> = {}) {
     instructions: "Evaluate.",
     input: "PRIVATE ANSWER",
     schema: generatedEvaluationSchema,
+    allowFallback,
   });
 }
 
@@ -148,6 +149,27 @@ describe("Gemini service", () => {
     expect(requests).toHaveLength(1);
   });
 
+  const overloaded: Reply = { status: 503, headers: { "retry-after": "60" } };
+  const models = () => requests.map((r) => r.body.model);
+
+  it("switches to the backup model at once when the main one is overloaded", async () => {
+    replies = [overloaded, says(evaluation)];
+    expect(await ask({ fallbackModel: "backup" }, true)).toEqual(evaluation);
+    expect(models()).toEqual(["test-model", "backup"]);
+  });
+
+  it("never uses the backup model when the request does not allow it", async () => {
+    replies = [{ status: 503 }];
+    await expect(ask({ fallbackModel: "backup" })).rejects.toMatchObject({ code: "AI_BUSY" });
+    expect(models()).toEqual(["test-model", "test-model", "test-model"]);
+  });
+
+  it("stays on the main model when only its output was malformed", async () => {
+    replies = [says("nope"), says(evaluation)];
+    await ask({ fallbackModel: "backup" }, true);
+    expect(models()).toEqual(["test-model", "test-model"]);
+  });
+
   it("logs the outcome but no student text, key or provider message", async () => {
     const lines: string[] = [];
     const spies = (["log", "warn"] as const).map((method) =>
@@ -162,6 +184,18 @@ describe("Gemini service", () => {
 });
 
 describe("question schema", () => {
+  const schema = questionsSchemaFor({
+    skills: ["Python", "SQL"],
+    difficulty: "BEGINNER",
+    questionCount: 2,
+    previousQuestions: ["What is a list?"],
+  });
+  const other = {
+    text: "What is a JOIN?",
+    skill: "SQL",
+    difficulty: "BEGINNER",
+    questionType: "CONCEPTUAL",
+  };
   const question = {
     text: "What is Python?",
     skill: "Python",
@@ -172,9 +206,17 @@ describe("question schema", () => {
   it.each([
     [true, "a valid question", {}],
     [false, "empty text", { text: "  " }],
-    [false, "an invalid difficulty", { difficulty: "EXPERT" }],
+    [false, "an unknown difficulty", { difficulty: "EXPERT" }],
+    [false, "a difficulty we did not ask for", { difficulty: "ADVANCED" }],
+    [false, "a skill the student did not list", { skill: "Java" }],
+    [false, "a repeat within the reply", { text: "what is a  join" }],
+    [false, "a repeat of an earlier question", { text: "What is a list" }],
   ])("%s for %s", (valid, _name, change) => {
-    const result = generatedQuestionsSchema.safeParse({ questions: [{ ...question, ...change }] });
+    const result = schema.safeParse({ questions: [other, { ...question, ...change }] });
     expect(result.success).toBe(valid);
+  });
+
+  it("rejects the wrong number of questions", () => {
+    expect(schema.safeParse({ questions: [other] }).success).toBe(false);
   });
 });

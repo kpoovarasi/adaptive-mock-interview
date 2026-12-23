@@ -26,6 +26,15 @@ export class Limiter {
     }
   }
 
+  get stats() {
+    return {
+      active: this.active,
+      waiting: this.waiting.length,
+      maxActive: this.maxActive,
+      maxWaiting: this.maxWaiting,
+    };
+  }
+
   private acquire(maxWaitMs: number): Promise<void> {
     if (this.active < this.maxActive) {
       this.active++;

@@ -1,7 +1,7 @@
 import "server-only";
 import { sessionNotFound } from "@/lib/api/errors";
 import { db } from "@/lib/db";
-import type { Prisma } from "@/generated/prisma/client";
+import type { Evaluation, Prisma } from "@/generated/prisma/client";
 import type { Difficulty } from "@/generated/prisma/enums";
 
 export function createSession(input: {
@@ -77,21 +77,20 @@ export function toQuestionView(question: Omit<QuestionRow, "answer">) {
   return { id, sequenceNumber, text, skill, difficulty, questionType };
 }
 
-function toAnswerView({ id, text, submittedAt, evaluation }: NonNullable<QuestionRow["answer"]>) {
+export function toEvaluationView(evaluation: Evaluation) {
   return {
-    id,
-    text,
-    submittedAt,
-    evaluation: evaluation && {
-      correctnessScore: evaluation.correctnessScore,
-      depthScore: evaluation.depthScore,
-      relevanceScore: evaluation.relevanceScore,
-      totalScore: evaluation.totalScore,
-      feedback: evaluation.feedback,
-      strengths: evaluation.strengths,
-      improvementPoints: evaluation.improvementPoints,
-    },
+    correctnessScore: evaluation.correctnessScore,
+    depthScore: evaluation.depthScore,
+    relevanceScore: evaluation.relevanceScore,
+    totalScore: evaluation.totalScore,
+    feedback: evaluation.feedback,
+    strengths: evaluation.strengths,
+    improvementPoints: evaluation.improvementPoints,
   };
+}
+
+function toAnswerView({ id, text, submittedAt, evaluation }: NonNullable<QuestionRow["answer"]>) {
+  return { id, text, submittedAt, evaluation: evaluation && toEvaluationView(evaluation) };
 }
 
 /** Lists exactly which fields the browser receives. */

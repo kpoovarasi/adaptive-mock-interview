@@ -22,9 +22,11 @@ describe("Limiter", () => {
     const limiter = new Limiter(1, 1);
     const running = limiter.run(() => sleep(100), 1_000);
     const waiting = limiter.run(async () => "never runs", 20);
+    expect(limiter.stats).toMatchObject({ active: 1, waiting: 1 });
     await expect(limiter.run(async () => 1, 1_000)).rejects.toThrow(LimiterBusyError);
     await expect(waiting).rejects.toThrow(LimiterBusyError);
     await running;
+    expect(limiter.stats).toMatchObject({ active: 0, waiting: 0 });
     expect(await limiter.run(async () => "ok", 1_000)).toBe("ok");
   });
 

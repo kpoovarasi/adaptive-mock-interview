@@ -47,7 +47,7 @@ async function newInterview(studentId = alice, body: object = profile): Promise<
   return result.body.sessionId;
 }
 
-/** Until Phase 6 generates questions, tests add them directly. */
+/** Adds questions directly, for tests that are not about generating them. */
 async function newStartedInterview(questionCount = 1) {
   const sessionId = await newInterview();
   await db.interviewSession.update({ where: { id: sessionId }, data: { status: "IN_PROGRESS" } });
@@ -250,19 +250,11 @@ describe("POST answers", () => {
   });
 });
 
-describe("routes waiting for AI", () => {
+describe("order of checks", () => {
   const code = async (handler: Handler, sessionId: string) =>
     (await call(handler, { as: alice, sessionId })).body.error?.code;
 
-  it("questions: 503 for a new session, existing questions otherwise", async () => {
-    expect(await code(postQuestions, await newInterview())).toBe("AI_UNAVAILABLE");
-    const { sessionId, questionIds } = await newStartedInterview();
-    const result = await call(postQuestions, { as: alice, sessionId });
-    expect(result.body.questions[0].id).toBe(questionIds[0]);
-  });
-
   it("next-question: checks each step before needing AI", async () => {
-    expect(await code(postNext, await newInterview())).toBe("SESSION_NOT_ACTIVE");
     const { sessionId, questionIds } = await newStartedInterview();
     expect(await code(postNext, sessionId)).toBe("QUESTION_UNANSWERED");
 
@@ -281,9 +273,10 @@ describe("routes waiting for AI", () => {
     expect(await code(postComplete, sessionId)).toBe("NO_ANSWERS");
     expect(await code(getReport, sessionId)).toBe("REPORT_NOT_FOUND");
     const body = { questionId: questionIds[0], answerText: "x" };
-    await call(postAnswer, { as: alice, sessionId, body });
-    expect(await code(postComplete, sessionId)).toBe("AI_UNAVAILABLE");
+    const { answerId } = (await call(postAnswer, { as: alice, sessionId, body })).body;
+    expect(await code(postComplete, sessionId)).toBe("EVALUATION_PENDING");
 
+    await evaluate(answerId);
     const report = await db.finalReport.create({
       data: { sessionId, overallScore: 7.7, strengths: ["a"], weakAreas: [], suggestions: [] },
     });
