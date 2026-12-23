@@ -56,7 +56,7 @@ Open http://localhost:3000. Press `Ctrl+C` in the terminal to stop the server.
 | `npm run build` | Creates a production build |
 | `npm start` | Runs the production build |
 | `npm test` | Runs the automated tests against the test database |
-| `npm run test:live` | Makes 3 real Gemini calls to check the key and model |
+| `npm run test:live` | Makes 3 real Gemini calls to check the key and model. Can fail when Google is overloaded |
 | `npm run db:deploy` | Applies existing migrations, creating the database if needed |
 | `npm run db:migrate` | After editing the schema: creates and applies a new migration |
 
@@ -92,14 +92,16 @@ on the server.
 - **Output:** Gemini receives a JSON schema, and the reply is validated again with
   Zod. Missing fields, scores outside 0-10, empty questions and unknown
   difficulties are rejected.
-- **Timeouts:** 10 seconds per call and 25 seconds in total, including waiting and
-  retries.
+- **Timeouts:** 15 seconds per call and 30 seconds in total, including waiting and
+  retries. In a small test, successful replies took 0.9 to 8.7 seconds.
 - **Retries:** at most 3 attempts, only for timeouts, network errors, 408, 429, 5xx
   and malformed output. Delays start around 0.5 seconds, double each time, include
   a random part, and respect the wait time Google asks for.
 - **Concurrency:** calls beyond the limit wait in a queue in memory. Each app
   process has its own queue.
-- **Failures:** `AI_BUSY` means try again shortly. `AI_UNAVAILABLE` means a retry
+- **Failures:** `AI_BUSY` means try again after the `Retry-After` header's number of
+  seconds. If Google asks for a wait beyond the 30-second limit, the request ends
+  at once instead of holding the student. `AI_UNAVAILABLE` means a retry
   will not help, for example because the key is invalid.
 - **Logs:** operation, outcome, duration, queue time and token count. Never
   prompts, answers or keys.

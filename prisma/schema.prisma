@@ -1,0 +1,109 @@
+// The database design. After changing this file, run: npm run db:migrate
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+// The connection URL is set in prisma.config.ts, not here.
+datasource db {
+  provider = "postgresql"
+}
+
+enum Difficulty {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+}
+
+enum SessionStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+}
+
+enum QuestionType {
+  CONCEPTUAL
+  PRACTICAL
+  SCENARIO
+}
+
+model Student {
+  id        String             @id @default(uuid()) @db.Uuid
+  name      String
+  email     String             @unique
+  createdAt DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime           @updatedAt @db.Timestamptz(3)
+  sessions  InterviewSession[]
+}
+
+model InterviewSession {
+  id                 String        @id @default(uuid()) @db.Uuid
+  studentId          String        @db.Uuid
+  targetRole         String
+  skills             Json // array of strings, e.g. ["Python", "SQL"]
+  startingDifficulty Difficulty
+  currentDifficulty  Difficulty
+  status             SessionStatus @default(NOT_STARTED)
+  questionLimit      Int           @default(5)
+  startedAt          DateTime?     @db.Timestamptz(3)
+  completedAt        DateTime?     @db.Timestamptz(3)
+  createdAt          DateTime      @default(now()) @db.Timestamptz(3)
+  student            Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  questions          Question[]
+  finalReport        FinalReport?
+
+  @@index([studentId, status])
+}
+
+model Question {
+  id             String           @id @default(uuid()) @db.Uuid
+  sessionId      String           @db.Uuid
+  sequenceNumber Int
+  text           String
+  skill          String
+  difficulty     Difficulty
+  questionType   QuestionType
+  createdAt      DateTime         @default(now()) @db.Timestamptz(3)
+  session        InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  answer         Answer?
+
+  // Blocks duplicate question numbers. Its index also serves sessionId lookups.
+  @@unique([sessionId, sequenceNumber])
+}
+
+model Answer {
+  id          String      @id @default(uuid()) @db.Uuid
+  questionId  String      @unique @db.Uuid // unique = one answer per question
+  text        String
+  submittedAt DateTime    @default(now()) @db.Timestamptz(3)
+  question    Question    @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  evaluation  Evaluation?
+}
+
+// Score ranges (0-10) are enforced by CHECK constraints in the init migration.
+model Evaluation {
+  id                String   @id @default(uuid()) @db.Uuid
+  answerId          String   @unique @db.Uuid // unique = one evaluation per answer
+  correctnessScore  Float
+  depthScore        Float
+  relevanceScore    Float
+  totalScore        Float
+  feedback          String
+  strengths         Json // array of strings
+  improvementPoints Json // array of strings
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  answer            Answer   @relation(fields: [answerId], references: [id], onDelete: Cascade)
+}
+
+model FinalReport {
+  id           String           @id @default(uuid()) @db.Uuid
+  sessionId    String           @unique @db.Uuid // unique = one report per session
+  overallScore Float
+  strengths    Json // array of strings
+  weakAreas    Json // array of strings
+  suggestions  Json // array of strings
+  generatedAt  DateTime         @default(now()) @db.Timestamptz(3)
+  session      InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
