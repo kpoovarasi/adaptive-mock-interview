@@ -12,18 +12,29 @@ const LEVELS = [
   { value: "ADVANCED", label: "Advanced", hint: "Internals, design and performance" },
 ];
 
-const ROLES = [
-  "Backend Developer",
-  "Data Analyst",
-  "Data Scientist",
-  "DevOps Engineer",
-  "Frontend Developer",
-  "Full Stack Developer",
-  "Java Developer",
-  "Mobile App Developer",
-  "Python Developer",
-  "QA Engineer",
-];
+// Suggested roles, each with skills to suggest. Students can type others.
+const ROLE_SKILLS: Record<string, string[]> = {
+  "Backend Developer": ["Node.js", "Java", "Python", "SQL", "REST APIs", "Docker"],
+  "Data Analyst": ["SQL", "Excel", "Python", "Power BI", "Tableau", "Statistics"],
+  "Data Scientist": ["Python", "Machine Learning", "Statistics", "SQL", "Pandas", "Deep Learning"],
+  "DevOps Engineer": ["Linux", "Docker", "Kubernetes", "AWS", "CI/CD", "Terraform"],
+  "Frontend Developer": ["HTML", "CSS", "JavaScript", "TypeScript", "React", "Next.js"],
+  "Full Stack Developer": ["JavaScript", "TypeScript", "React", "Node.js", "SQL", "Git"],
+  "Java Developer": ["Java", "Spring Boot", "SQL", "Hibernate", "REST APIs", "JUnit"],
+  "Mobile App Developer": ["Kotlin", "Swift", "Flutter", "React Native", "REST APIs", "Firebase"],
+  "Python Developer": ["Python", "SQL", "Django", "Flask", "FastAPI", "Git"],
+  "QA Engineer": ["Manual Testing", "Selenium", "Playwright", "API Testing", "SQL", "Java"],
+};
+const COMMON_SKILLS = ["Python", "Java", "JavaScript", "SQL", "Git", "Data Structures"];
+
+function skillsForRole(role: string) {
+  const name = role.trim().toLowerCase();
+  const match = Object.keys(ROLE_SKILLS).find((known) => known.toLowerCase() === name);
+  return match ? ROLE_SKILLS[match] : COMMON_SKILLS;
+}
+
+const splitSkills = (text: string) => text.split(",").map((s) => s.trim()).filter(Boolean);
+const sameSkill = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 type Errors = Record<string, string>;
 
@@ -37,7 +48,16 @@ function groupErrors(details: { field: string; message: string }[]): Errors {
 export function StartForm() {
   const router = useRouter();
   const [errors, setErrors] = useState<Errors>({});
+  const [role, setRole] = useState("");
+  const [skills, setSkills] = useState("");
   const [isPending, startTransition] = useTransition();
+
+  /** Adds a suggested skill to the text box, or removes it if it is already there. */
+  function toggleSkill(skill: string) {
+    const current = splitSkills(skills);
+    const others = current.filter((s) => !sameSkill(s, skill));
+    setSkills((others.length < current.length ? others : [...current, skill]).join(", "));
+  }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -49,7 +69,7 @@ export function StartForm() {
     const student = createStudentSchema.safeParse(values);
     const interview = createInterviewSchema.safeParse({
       ...values,
-      skills: values.skills.split(",").map((s) => s.trim()).filter(Boolean),
+      skills: splitSkills(values.skills),
     });
     if (!student.success || !interview.success) {
       const issues = [...(student.error?.issues ?? []), ...(interview.error?.issues ?? [])];
@@ -93,20 +113,43 @@ export function StartForm() {
         label="Target job role"
         name="targetRole"
         list="roles"
+        value={role}
+        onChange={(event) => setRole(event.target.value)}
         hint="Pick a suggestion or type your own."
         error={errors.targetRole}
       />
       <datalist id="roles">
-        {ROLES.map((role) => (
-          <option key={role} value={role} />
+        {Object.keys(ROLE_SKILLS).map((name) => (
+          <option key={name} value={name} />
         ))}
       </datalist>
-      <Field
-        label="Your skills"
-        name="skills"
-        hint="Separate them with commas, for example: Python, SQL"
-        error={errors.skills}
-      />
+      <div className="grid gap-4">
+        <Field
+          label="Your skills"
+          name="skills"
+          hint="Pick from the suggestions or type your own, separated by commas."
+          value={skills}
+          onChange={(event) => setSkills(event.target.value)}
+          error={errors.skills}
+        />
+        <div role="group" aria-label="Suggested skills" className="flex flex-wrap gap-2">
+          {skillsForRole(role).map((skill) => {
+            const added = splitSkills(skills).some((s) => sameSkill(s, skill));
+            return (
+              <button
+                key={skill}
+                type="button"
+                aria-pressed={added}
+                onClick={() => toggleSkill(skill)}
+                className="min-h-11 rounded-lg border border-muted px-4 transition-colors duration-150 hover:bg-mist aria-pressed:border-forest aria-pressed:bg-forest aria-pressed:text-white"
+              >
+                <span aria-hidden>{added ? "✓ " : "+ "}</span>
+                {skill}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       <fieldset>
         <legend className="mb-3 font-semibold">Starting difficulty</legend>

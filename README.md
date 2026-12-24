@@ -140,7 +140,7 @@ starting with `NEXT_PUBLIC_`, because Next.js exposes those to the browser.
 | Page | What it shows |
 | --- | --- |
 | `/` | Landing page with a Start interview button |
-| `/start` | Student details, role, skills and difficulty |
+| `/start` | Student details, role, skills (with clickable suggestions for the role) and difficulty |
 | `/interview/{sessionId}` | One question at a time with an answer box. After the interview: every answer with its scores and feedback |
 | `/report/{sessionId}` | Overall score, strengths, weak areas and suggestions |
 
