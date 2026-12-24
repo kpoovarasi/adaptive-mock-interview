@@ -43,3 +43,7 @@ next-env.d.ts
 
 # generated Prisma client (recreated by npm install)
 /src/generated/
+
+# browser tests
+/test-results/
+/playwright-report/
