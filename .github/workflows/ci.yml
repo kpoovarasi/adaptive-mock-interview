@@ -26,6 +26,8 @@ jobs:
           --health-retries 10
     env:
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/adaptive_interview_test
+      # The build needs this to be set. Here it is the same throwaway database.
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/adaptive_interview_test
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
