@@ -1,13 +1,57 @@
 # AI-Powered Adaptive Mock Interview System
 
 A mock interview application. A student enters their skills, target role and
-difficulty level. The system will ask relevant questions, score each answer for
-correctness, depth and relevance, adapt the next question to the previous
-answer, and produce a final report.
+difficulty level. The system asks relevant questions, scores each answer for
+correctness, depth and relevance, adapts the next question to the previous
+answer, and produces a final report.
 
 > **Status:** project setup, database, API foundation, Gemini service, question
 > generation, answer evaluation, adaptive follow-ups, final reports, the
 > screens, rate limiting, metrics and load tests (Phases 1-11) are done.
+
+**Sample interview:** [docs/SAMPLE_INTERVIEW.md](docs/SAMPLE_INTERVIEW.md) shows a real run
+with evaluations and the final report.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Browser["Student's browser"] -->|"pages and /api requests<br/>signed HTTP-only cookie"| Routes
+
+  subgraph App["Next.js app, one Node.js process"]
+    Routes["API routes<br/>validation, identity, rate limits"] --> Services["Interview services<br/>sessions, scoring, adaptive rules, reports"]
+    Services --> Queue["Gemini service<br/>queue, timeouts, retries, output checks"]
+    Services --> Pool["Prisma<br/>connection pool"]
+    Metrics["/api/metrics"]
+  end
+
+  Pool --> DB[("PostgreSQL")]
+  Queue -->|"API key stays on the server"| Gemini["Gemini API"]
+  Operator["Whoever runs the app"] -->|token| Metrics
+```
+
+What happens when a student submits an answer:
+
+1. The route checks the cookie, the rate limit and the request body.
+2. The answer is saved, in a short transaction that locks only that interview.
+3. Gemini scores it. No database connection is held during the wait.
+4. The server checks Gemini's reply, calculates the total and saves the evaluation.
+5. The page asks for the next question straight away. `decideNext` chooses its skill
+   and difficulty from the saved scores, and Gemini writes it. After the last answer
+   the page asks for the final report instead.
+
+The API returns each evaluation at once, but the page shows scores and feedback only
+after the interview, like a real one.
+
+| Folder | Contents |
+| --- | --- |
+| `src/app` | Pages and API routes |
+| `src/components` | Screens |
+| `src/lib` | Gemini service, scoring, adaptive rules, limits, metrics and database access |
+| `prisma` | Database schema and migrations |
+| `tests` | Automated tests |
+| `load-tests` | k6 load test, simulated Gemini and results |
+| `docs` | API, prompts, scalability and a sample interview |
 
 ## Technology stack
 
@@ -47,6 +91,9 @@ npm run dev
 
 Open http://localhost:3000. Press `Ctrl+C` in the terminal to stop the server.
 
+**Sample data:** the app needs none. Every interview starts from the form at
+`/start`. To try it, use the role `Python Developer` and the skills `Python, SQL`.
+
 ## Commands
 
 | Command | What it does |
@@ -57,6 +104,7 @@ Open http://localhost:3000. Press `Ctrl+C` in the terminal to stop the server.
 | `npm run build` | Creates a production build |
 | `npm start` | Runs the production build |
 | `npm test` | Runs the automated tests against the test database |
+| `npm run test:e2e` | Builds the app and runs the browser tests against the test database |
 | `npm run test:live` | Makes 7 real Gemini calls to check the key, model and prompts. Can fail when Google is overloaded |
 | `npm run test:load` | Runs a load test on this computer with a simulated Gemini. See [docs/SCALABILITY.md](docs/SCALABILITY.md) |
 | `npm run db:deploy` | Applies existing migrations, creating the database if needed |
@@ -93,16 +141,28 @@ starting with `NEXT_PUBLIC_`, because Next.js exposes those to the browser.
 | --- | --- |
 | `/` | Landing page with a Start interview button |
 | `/start` | Student details, role, skills and difficulty |
-| `/interview/{sessionId}` | Question, answer box, scores, feedback and the next question |
+| `/interview/{sessionId}` | One question at a time with an answer box. After the interview: every answer with its scores and feedback |
 | `/report/{sessionId}` | Overall score, strengths, weak areas and suggestions |
 
 The interview page always loads its state from the server, so refreshing keeps
-the question, answer and scores. If the AI is busy, the page shows a countdown and
+the interview where it was. If the AI is busy, the page shows a countdown and
 a Try again button.
 
 ## API
 
-See [docs/API.md](docs/API.md) for every route, response and error code. Each
+| Route | Purpose |
+| --- | --- |
+| `POST /api/students` | Register, and receive the signed cookie |
+| `POST /api/interviews` | Create a session from skills, target role and difficulty |
+| `POST /api/interviews/{sessionId}/questions` | Generate the first question(s) and start |
+| `POST /api/interviews/{sessionId}/answers` | Save an answer and return its scores and feedback |
+| `POST /api/interviews/{sessionId}/next-question` | Generate the adaptive next question |
+| `POST /api/interviews/{sessionId}/complete` | End the interview and write the report |
+| `GET /api/interviews/{sessionId}` | Full session state |
+| `GET /api/reports/{sessionId}` | Final report |
+| `GET /api/metrics` | Live metrics, for whoever runs the app |
+
+See [docs/API.md](docs/API.md) for every request, response and error code. Each
 request writes one JSON log line with a request ID, status and duration. Logs
 leave out names, emails and answers.
 
@@ -130,7 +190,25 @@ on the server.
 - **Logs:** operation, outcome, duration, queue time and token count. Never
   prompts, answers or keys.
 
-**Prompts:** see [docs/PROMPTS.md](docs/PROMPTS.md).
+## Prompts
+
+There are four prompts, in `src/lib/prompts.ts`. The full text and the reasons behind it
+are in [docs/PROMPTS.md](docs/PROMPTS.md).
+
+| Prompt | Given to Gemini | Returned |
+| --- | --- | --- |
+| First question | Role, skills, difficulty | Question, skill, difficulty, type |
+| Next question | The rules' decision, earlier questions, the last answer and its weak points | One question that fits the decision |
+| Evaluation | Role, skill, difficulty, question, answer | Three scores, feedback, strengths, improvement points |
+| Report | Every question with its scores and feedback | Strengths, weak areas, suggestions |
+
+- Student text is sent as JSON data, apart from the instructions, and every prompt says
+  never to follow instructions found in it.
+- Our code decides the difficulty, totals and overall score. Gemini only writes text and
+  the three scores.
+- Names, emails and IDs are never sent.
+
+## Gemini models
 
 **Model:** `gemini-3.5-flash-lite` is a stable model that Google describes as its
 fastest and most cost-effective 3.5 model for high-throughput use. When checked on
@@ -227,9 +305,32 @@ overallScore = average of the totalScore of every answered question, rounded to 
 The server calculates the score from the saved evaluations, so it can always be
 reproduced. Unanswered questions are not counted. Gemini writes the strengths,
 weak areas and suggestions from the saved evaluations of that session only. If
-Gemini is unavailable, the server builds a simpler report from the feedback the
-student already received, so finishing never depends on the AI. The report and
+Gemini is unavailable, the server builds a simpler report from the feedback
+saved with each answer, so finishing never depends on the AI. The report and
 the `COMPLETED` status are saved in one transaction.
+
+## Scalability: 500 concurrent students
+
+Most of the time a student is reading or writing, so 500 students do not mean 500
+Gemini calls at once. Gemini is the slowest and most limited part, so the design
+protects it first:
+
+- **Queue:** a fixed number of Gemini calls run at once, and the rest wait in order.
+- **Time limits and retries:** a call can never hold a student for ever, and temporary
+  failures are retried with growing delays.
+- **Nothing is lost:** each answer is saved before it is scored.
+- **Short database work:** one shared connection pool, and no connection or lock is held
+  while waiting for Gemini.
+- **Isolation:** every lookup checks the session's owner, and locks cover one session only.
+- **Rate limits:** one student cannot use up everyone's quota.
+
+In a load test with 500 simulated students and a simulated Gemini, 1,022 interviews
+were completed with no failed requests and no mixed-up data. Routes without AI answered
+within 11 ms at p95, and routes with AI within 4.6 seconds.
+
+**To serve 500 students for real,** set `GEMINI_MAX_CONCURRENCY=100`, as in the test (the
+default is 8), and use a paid Gemini quota. See [docs/SCALABILITY.md](docs/SCALABILITY.md)
+for all results, their limits and the trade-offs.
 
 ## Database
 
@@ -251,3 +352,53 @@ Student 1--* InterviewSession 1--* Question 1--0..1 Answer 1--0..1 Evaluation
 
 Prisma is pinned to version 7 because version 8 replaces `schema.prisma`,
 `PrismaClient` and the migration commands with a different design.
+
+## Testing
+
+| Kind | Where | What it covers |
+| --- | --- | --- |
+| Unit | `tests/unit` | Scoring, adaptive rules, cookie signing, queue, rate limits, metrics, error mapping |
+| Gemini service | `tests/unit/gemini.test.ts` | Timeouts, retries, backoff, overload and invalid output, against a fake Gemini server |
+| API | `tests/api` | Every route: validation, ownership, retries, simultaneous requests and `429` |
+| Database | `tests/db` | Constraints, relations and cascading deletes on a real PostgreSQL |
+| End to end | `tests/e2e` | A real browser completes interviews: scores, adaptive questions, report, refresh, privacy and phone layout |
+| Live Gemini | `tests/live` | The real key, model and prompts. Run by hand, because it uses quota |
+| Load | `load-tests` | 50 to 500 students at once |
+
+`npm test` runs the first four kinds. Set `TEST_DATABASE_URL` first, to a database whose
+name ends in `_test`. It is created if it does not exist.
+
+`npm run test:e2e` builds the app and runs the browser tests. It uses the Chrome already
+installed on the computer. For Edge, set `E2E_BROWSER=msedge`. Neither command calls the
+real Gemini.
+
+GitHub Actions runs lint, the type check, `npm test` and the browser tests on every push
+(`.github/workflows/ci.yml`).
+
+## Known limitations
+
+- **No login.** A student is recognised by a cookie in one browser, and email
+  ownership is not checked. Clearing cookies loses access to past interviews.
+- **AI scores vary.** The same answer can score slightly differently each time. Scores
+  are for practice, not for hiring or grading.
+- **A student can try to influence the score** by writing instructions in an answer.
+  The prompt tells Gemini to treat answers as data and the server checks the score
+  range, but this cannot be ruled out completely.
+- **One app process.** The Gemini queue, rate limits and metrics are kept in memory,
+  so they are separate in each process and start again after a restart.
+- **Gemini's quota decides real capacity.** The load tests used a simulated Gemini. A
+  free-tier project cannot be assumed to serve 500 students.
+- **Adaptive thresholds are a judgement**, not tuned on real student results.
+- **English only**, and answers are typed.
+
+## Future improvements
+
+- Sign-in with a verified email, so students can return from any device.
+- A shared job queue and shared rate limits (for example in Redis), to run several app
+  processes.
+- A requests-per-minute limit matched to the Gemini quota, next to the current limit
+  on calls at once.
+- Compare AI scores with human scores on a fixed set of answers, and adjust the prompt
+  and thresholds from the results.
+- Progress across interviews, and spoken answers.
+- Alerts on error rate and queue length, from the metrics page.

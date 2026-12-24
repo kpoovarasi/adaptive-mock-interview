@@ -50,6 +50,8 @@ The last answer must be scored first (`EVALUATION_PENDING` otherwise). Once
 }
 ```
 
+The interview page does not show this until the interview is over.
+
 If the AI is unavailable, the status is 202, `evaluationStatus` is `PENDING` and
 `evaluation` is null. The answer is saved. Wait for the number of seconds in the
 `Retry-After` header, then send the same answer again to retry the scoring.
@@ -96,12 +98,16 @@ answer while the report is being written, nothing is saved and the route returns
         "id": "uuid",
         "text": "A programming language",
         "submittedAt": "2026-12-23T10:00:00.000Z",
+        "evaluationStatus": "PENDING",
         "evaluation": null
       }
     }
   ]
 }
 ```
+
+`evaluation` has the same fields as in the answer response, and is null while
+`evaluationStatus` is `PENDING`.
 
 ## Errors
 

@@ -30,6 +30,17 @@ Gemini is the slowest and most limited part, so the design protects it first.
 
 All waiting uses async I/O, so one Node.js process can hold many waiting requests.
 
+## Does AI processing block requests?
+
+It never blocks other students. While one request waits for Gemini, the process keeps
+serving everyone else, and no database connection or row lock is held. In the
+500-student test, routes that do not use AI still answered within 11 ms at p95.
+
+The student who sent the answer does wait for its score. This is deliberate: the next
+question depends on that score, so a background job would only move the wait to the
+next request. If Gemini cannot answer in time, the request ends with `202 PENDING`
+instead of holding on.
+
 ## Main trade-off: a queue in memory
 
 The queue lives inside the app process instead of in Redis or a job system.
@@ -75,4 +86,38 @@ line, without names, emails or answers.
 
 ## Measured results
 
-The load tests are still running. Results will be added here.
+Measured on 23 December 2026 with k6. Each simulated student took interviews of 3
+questions, spending 20 to 40 seconds on each. Students joined over 60 seconds, all
+stayed for 120 seconds, and then finished their last interview.
+
+| | 50 students | 100 students | 250 students | 500 students |
+| --- | --- | --- | --- | --- |
+| Interviews completed | 101 | 204 | 508 | 1,022 |
+| Interviews not completed | 0 | 0 | 0 | 0 |
+| Failed requests | 0% | 0% | 0% | 0% |
+| Wrong or mixed-up data | 0 | 0 | 0 | 0 |
+| Requests per second | 4.3 | 8.3 | 20.2 | 40.3 |
+| Routes without AI, p95 | 12 ms | 11 ms | 9 ms | 11 ms |
+| Routes with AI, p95 | 4.6 s | 4.8 s | 4.7 s | 4.6 s |
+| Most Gemini calls at once | 17 | 23 | 49 | 100 (the limit) |
+| Most Gemini calls queued | 0 | 0 | 0 | 6 |
+| Most database connections | 5 | 6 | 10 | 10 (the limit) |
+| Requests seen waiting for a connection | 0 | 0 | 0 | 0 |
+| Most app memory | 248 MB | 283 MB | 427 MB | 518 MB |
+
+The simulated Gemini refused about 2% of calls on purpose. The app's own retries
+handled all of them. Full results are in `load-tests/results`.
+
+**What this shows:** the app, its queue and PostgreSQL handle 500 students at once
+without errors or mixed-up sessions.
+
+**What it does not show:**
+
+- **Gemini was simulated**, with replies of about 2 seconds. The real service may be
+  slower, and its quota was not tested.
+- **The tests used `GEMINI_MAX_CONCURRENCY=100`.** The default is 8, which suits a small
+  quota. At 2 seconds a call, 8 at once allows about 4 calls a second, but the
+  500-student test averaged 22. For 500 students, set it to 100 and use a Gemini quota of
+  well over 1,300 requests a minute.
+- **Everything ran on one laptop** (8 logical CPUs, 16 GB), including k6 and the
+  database, so there was no real network delay.

@@ -1,0 +1,197 @@
+{
+  "name": "250-students",
+  "startedAt": "2026-12-23T16:49:07.103Z",
+  "settings": {
+    "students": 250,
+    "rampUp": "60s",
+    "hold": "120s",
+    "rampDown": "30s",
+    "geminiConcurrency": 100,
+    "geminiQueue": 200,
+    "databasePool": 10,
+    "gemini": "simulated"
+  },
+  "environment": {
+    "note": "k6, the app, PostgreSQL and the fake Gemini all ran on this one computer",
+    "cpu": "11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz",
+    "logicalCpus": 8,
+    "memoryGb": 16,
+    "os": "Windows_NT 10.0.26300",
+    "node": "v24.18.0",
+    "k6": "k6.exe v2.4.0 (commit/dd9395906d, go1.26.11, windows/amd64)"
+  },
+  "results": {
+    "durationSeconds": 327,
+    "mostStudentsAtOnce": 250,
+    "requests": 6596,
+    "requestsPerSecond": 20.2,
+    "errorRatePercent": 0,
+    "interviewsCompleted": 508,
+    "interviewsNotCompleted": 0,
+    "wrongData": 0,
+    "retriesByReason": {
+      "202": 0,
+      "429": 0,
+      "503": 0,
+      "other": 0
+    },
+    "latencyMs": {
+      "allRequests": {
+        "p50": 991,
+        "p95": 3997,
+        "p99": 5970,
+        "max": 12704
+      },
+      "dataRoutes": {
+        "p50": 4,
+        "p95": 9,
+        "p99": 13,
+        "max": 205
+      },
+      "pages": {
+        "p50": 2,
+        "p95": 3,
+        "p99": 6,
+        "max": 34
+      },
+      "aiRoutes": {
+        "p50": 2049,
+        "p95": 4736,
+        "p99": 6695,
+        "max": 12704
+      },
+      "aiStepIncludingRetries": {
+        "p50": 2049,
+        "p95": 4736,
+        "p99": 6696,
+        "max": 12705
+      }
+    },
+    "goalsMissed": []
+  },
+  "fakeGemini": {
+    "calls": 3645,
+    "overloadedReplies": 89,
+    "mostCallsAtOnce": 52
+  },
+  "appPeaks": {
+    "computerCpuPercent": 72,
+    "geminiCallsActive": 49,
+    "geminiCallsQueued": 0,
+    "databaseConnections": 10,
+    "requestsWaitingForConnection": 0,
+    "appMemoryMb": 427,
+    "eventLoopDelayP99Ms": 134.7,
+    "missedReadings": 0
+  },
+  "appMetricsAtEnd": {
+    "uptimeSeconds": 327,
+    "requests": {
+      "total": 5330,
+      "serverErrorRate": 0,
+      "byStatus": {
+        "200": 4572,
+        "201": 758
+      },
+      "latencyMs": {
+        "count": 5330,
+        "p50": 1519.1,
+        "p95": 4336.4,
+        "p99": 6255.7
+      },
+      "byRoute": {
+        "POST /api/students": {
+          "count": 250,
+          "p50": 1.9,
+          "p95": 9.6,
+          "p99": 11.2
+        },
+        "POST /api/interviews": {
+          "count": 508,
+          "p50": 1.5,
+          "p95": 3.2,
+          "p99": 5.7
+        },
+        "POST /api/interviews/[id]/questions": {
+          "count": 508,
+          "p50": 1992.3,
+          "p95": 4653.6,
+          "p99": 6483.6
+        },
+        "POST /api/interviews/[id]/answers": {
+          "count": 1524,
+          "p50": 2080.3,
+          "p95": 4867.5,
+          "p99": 6703.3
+        },
+        "POST /api/interviews/[id]/next-question": {
+          "count": 1016,
+          "p50": 2011.5,
+          "p95": 4684.7,
+          "p99": 6675.7
+        },
+        "POST /api/interviews/[id]/complete": {
+          "count": 508,
+          "p50": 2100.1,
+          "p95": 4877,
+          "p99": 6622.6
+        },
+        "GET /api/reports/[id]": {
+          "count": 508,
+          "p50": 2.4,
+          "p95": 4.4,
+          "p99": 7.8
+        },
+        "GET /api/interviews/[id]": {
+          "count": 508,
+          "p50": 2.2,
+          "p95": 4.2,
+          "p99": 6.8
+        }
+      }
+    },
+    "rateLimited": {},
+    "process": {
+      "memoryMb": 411,
+      "eventLoopDelayP99Ms": 12.1
+    },
+    "ai": {
+      "outcomes": {
+        "ok": 3556,
+        "server_error": 89
+      },
+      "latencyMs": {
+        "count": 3645,
+        "p50": 1969,
+        "p95": 4687,
+        "p99": 6642
+      },
+      "queueWaitMs": {
+        "count": 3645,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0
+      },
+      "queue": {
+        "active": 0,
+        "waiting": 0,
+        "maxActive": 100,
+        "maxWaiting": 200
+      }
+    },
+    "database": {
+      "queryLatencyMs": {
+        "count": 40890,
+        "p50": 0.4,
+        "p95": 1.2,
+        "p99": 7.7
+      },
+      "pool": {
+        "max": 10,
+        "open": 2,
+        "idle": 2,
+        "waiting": 0
+      }
+    }
+  }
+}
