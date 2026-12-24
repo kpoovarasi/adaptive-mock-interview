@@ -1,13 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { callApi, toFailure, type ApiFailure } from "@/lib/client-api";
-import type { Answer, InterviewSession, Question } from "@/types/api";
+import { ApiFailure, callApi, toFailure } from "@/lib/client-api";
+import type { Answer, AnswerResult, InterviewSession, Question } from "@/types/api";
 import { FinishButton } from "./finish-button";
-import { NextStep } from "./next-step";
-import { QuestionPanel } from "./question-panel";
+import { QuestionPanel, QuestionReview } from "./question-panel";
 import { RetryNotice } from "./retry-notice";
 import { ErrorNotice, primaryButton, secondaryButton, SiteHeader } from "./ui";
 
@@ -20,65 +19,119 @@ async function openInterview(sessionId: string) {
   return (await callApi<InterviewSession>(path)).data;
 }
 
+/** Sends an answer. It is saved even when the AI is too busy to score it yet. */
+async function sendAnswer(sessionId: string, questionId: string, answerText: string) {
+  const { data, retryAfterSeconds } = await callApi<AnswerResult>(
+    `/interviews/${sessionId}/answers`,
+    { questionId, answerText },
+  );
+  return { ...data, retryAfterSeconds };
+}
+
+const scoringBusy = (seconds: number) => new ApiFailure("AI_BUSY", "The AI is busy.", [], seconds);
+
+/**
+ * Shows one question at a time. Submitting an answer leads straight to the next
+ * question, and the last answer leads to the report. The API returns each score at
+ * once, but this screen shows them only after the interview, like a real one.
+ */
 export function InterviewRoom() {
   const { sessionId } = useParams<{ sessionId: string }>();
+  const router = useRouter();
   const [session, setSession] = useState<InterviewSession | null>(null);
   const [failure, setFailure] = useState<ApiFailure | null>(null);
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [newQuestionId, setNewQuestionId] = useState("");
-  const opening = useRef(false);
+  const working = useRef(false); // changes at once, unlike state, so a double click sends once
+  const visible = useRef(false);
 
-  function open() {
-    // React runs effects twice in development. Send the requests only once.
-    if (opening.current) return;
-    opening.current = true;
-    openInterview(sessionId)
-      .then(
-        (loaded) => {
-          setSession(loaded);
-          setFailure(null);
-        },
-        (error) => setFailure(toFailure(error)),
-      )
-      .finally(() => {
-        opening.current = false;
-        setAttempt((n) => n + 1);
-        setBusy(false);
+  /** Runs one step at a time and shows its error, if any. */
+  async function run(step: () => Promise<void>) {
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    try {
+      await step();
+      setFailure(null);
+    } catch (error) {
+      setFailure(toFailure(error));
+      setAttempt((n) => n + 1);
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }
+
+  /** Also picks up where a refresh or a busy AI interrupted the interview. */
+  async function load() {
+    const loaded = await openInterview(sessionId);
+    setSession(loaded);
+    const last = loaded.questions.at(-1);
+    if (loaded.status !== "IN_PROGRESS" || !last?.answer) return;
+    if (last.answer.evaluationStatus === "PENDING") {
+      // Sending the same answer again retries the scoring.
+      const result = await sendAnswer(sessionId, last.id, last.answer.text);
+      if (result.evaluationStatus === "PENDING") throw scoringBusy(result.retryAfterSeconds);
+    }
+    await moveOn(loaded);
+  }
+
+  async function submit(current: InterviewSession, question: Question, text: string) {
+    const { answerId, evaluationStatus, evaluation, retryAfterSeconds } = await sendAnswer(
+      sessionId,
+      question.id,
+      text,
+    );
+    const answer: Answer = { id: answerId, text, evaluationStatus, evaluation };
+    const answered = {
+      ...current,
+      questions: current.questions.map((q) => (q.id === question.id ? { ...q, answer } : q)),
+    };
+    setSession(answered);
+    if (evaluationStatus === "PENDING") throw scoringBusy(retryAfterSeconds);
+    await moveOn(answered);
+  }
+
+  /** Every question so far is answered: get the next one, or finish. */
+  async function moveOn(answered: InterviewSession) {
+    if (answered.questions.length >= answered.progress.questionLimit) {
+      await callApi(`/interviews/${sessionId}/complete`, {
+        completionReason: "QUESTION_LIMIT_REACHED",
       });
+      // Do not pull back a student who has opened another page meanwhile.
+      if (visible.current) router.push(`/report/${sessionId}`);
+      return;
+    }
+    try {
+      const { data } = await callApi<{ nextQuestion: Omit<Question, "answer"> }>(
+        `/interviews/${sessionId}/next-question`,
+        {},
+      );
+      const question = { ...data.nextQuestion, answer: null };
+      setNewQuestionId(question.id);
+      setSession({ ...answered, questions: [...answered.questions, question] });
+    } catch (error) {
+      // The question already exists, for example from another tab. Load it.
+      if (toFailure(error).code !== "QUESTION_UNANSWERED") throw error;
+      setSession(await openInterview(sessionId));
+    }
   }
 
   // Next.js keeps visited pages in memory and runs their effects again when they
   // are shown, so coming back from the report always loads the latest state.
-  const onShow = useEffectEvent(open);
+  const onShow = useEffectEvent(() => run(load));
   useEffect(() => {
-    onShow();
+    visible.current = true;
+    void Promise.resolve().then(() => onShow()); // effects must not set state at once
+    return () => {
+      visible.current = false;
+    };
   }, [sessionId]);
-
-  function retry() {
-    setBusy(true);
-    open();
-  }
-
-  function saveAnswer(questionId: string, answer: Answer) {
-    setSession(
-      (current) =>
-        current && {
-          ...current,
-          questions: current.questions.map((q) => (q.id === questionId ? { ...q, answer } : q)),
-        },
-    );
-  }
-
-  function addQuestion(question: Question) {
-    setNewQuestionId(question.id);
-    setSession((current) => current && { ...current, questions: [...current.questions, question] });
-  }
 
   const closed = session?.status === "COMPLETED";
   const last = session?.questions.at(-1);
-  // Lets a student stop at a question they do not want to answer.
-  const canSkipToReport = !closed && last && !last.answer && last.sequenceNumber > 1;
+  const current = !closed && last && !last.answer ? last : null;
 
   return (
     <>
@@ -87,40 +140,51 @@ export function InterviewRoom() {
       </SiteHeader>
       <main className="mx-auto w-full max-w-4xl flex-1 px-5 py-10 sm:px-8 sm:py-14">
         <h1 className="sr-only">Mock interview</h1>
-        {failure ? (
-          <Failure key={attempt} failure={failure} busy={busy} onRetry={retry} />
-        ) : session ? (
+        {session && closed ? (
           <div className="grid gap-16">
             {session.questions.map((question) => (
-              <QuestionPanel
+              <QuestionReview
                 key={question.id}
-                sessionId={sessionId}
                 question={question}
-                isNew={question.id === newQuestionId}
-                closed={closed}
                 questionLimit={session.progress.questionLimit}
-                onAnswered={(answer) => saveAnswer(question.id, answer)}
               />
             ))}
-            {canSkipToReport && (
-              <FinishButton sessionId={sessionId} label="Skip this and get my report" />
-            )}
-            {closed && (
-              <Link href={`/report/${sessionId}`} className={`${primaryButton} justify-self-start`}>
-                View final report
-              </Link>
-            )}
-            {!closed && last?.answer?.evaluation && (
-              <NextStep
-                key={session.questions.length}
-                session={session}
-                onQuestion={addQuestion}
-                onOutOfDate={retry}
-              />
+            <Link href={`/report/${sessionId}`} className={`${primaryButton} justify-self-start`}>
+              View final report
+            </Link>
+          </div>
+        ) : session && current ? (
+          <div className="grid gap-16">
+            <QuestionPanel
+              key={current.id}
+              question={current}
+              questionLimit={session.progress.questionLimit}
+              isNew={current.id === newQuestionId}
+              busy={busy}
+              problem={failure?.message}
+              onSubmit={(text) => void run(() => submit(session, current, text))}
+            />
+            {/* Lets a student stop at a question they do not want to answer. */}
+            {current.sequenceNumber > 1 && !busy && (
+              <FinishButton sessionId={sessionId} label="End interview and get my report" />
             )}
           </div>
+        ) : failure ? (
+          <Failure
+            key={attempt}
+            failure={failure}
+            answersSaved={Boolean(last?.answer)}
+            busy={busy}
+            onRetry={() => void run(load)}
+          />
         ) : (
-          <InterviewSkeleton />
+          <InterviewSkeleton
+            message={
+              session && session.questions.length >= session.progress.questionLimit
+                ? "That was the last question. Writing your report. This usually takes a few seconds."
+                : undefined
+            }
+          />
         )}
       </main>
     </>
@@ -129,17 +193,23 @@ export function InterviewRoom() {
 
 function Failure({
   failure,
+  answersSaved,
   busy,
   onRetry,
 }: {
   failure: ApiFailure;
+  answersSaved: boolean;
   busy: boolean;
   onRetry: () => void;
 }) {
   if (failure.code === "AI_BUSY") {
     return (
       <RetryNotice
-        message="The AI is busy and could not write your question yet. Your interview is saved."
+        message={
+          answersSaved
+            ? "Your answer is saved. The AI is busy, so the interview cannot continue yet."
+            : "The AI is busy and could not write your question yet. Your interview is saved."
+        }
         seconds={failure.retryAfterSeconds}
         busy={busy}
         onRetry={onRetry}
@@ -169,10 +239,14 @@ function Failure({
   );
 }
 
-export function InterviewSkeleton() {
+export function InterviewSkeleton({
+  message = "Preparing your question. This usually takes a few seconds.",
+}: {
+  message?: string;
+}) {
   return (
     <div role="status" className="grid gap-6">
-      <p className="text-muted">Preparing your question. This usually takes a few seconds.</p>
+      <p className="text-muted">{message}</p>
       <div aria-hidden className="grid animate-pulse gap-3">
         <div className="h-9 w-11/12 rounded-lg bg-mist" />
         <div className="h-9 w-2/3 rounded-lg bg-mist" />

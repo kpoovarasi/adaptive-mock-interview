@@ -209,7 +209,11 @@ describe("POST answers", () => {
       questionLimit: 5,
       currentQuestionId: questionIds[1],
     });
-    expect(session.questions[0].answer).toMatchObject({ text: "A language", evaluation: null });
+    expect(session.questions[0].answer).toMatchObject({
+      text: "A language",
+      evaluationStatus: "PENDING",
+      evaluation: null,
+    });
   });
 
   it("stores one answer when the same request arrives twice at once", async () => {

@@ -41,7 +41,7 @@ const ADVICE = {
   relevance: "Reread the question before answering, and answer it directly in your first sentence.",
 };
 
-/** A simpler report made only from feedback the student has already received. */
+/** A simpler report made only from the feedback saved with each answer. */
 export function reportFromFeedback(answers: EvaluatedAnswer[]) {
   const collect = (lists: string[][]) => [...new Set(lists.flat())].slice(0, 5);
   const averages = calculateAverages(answers);

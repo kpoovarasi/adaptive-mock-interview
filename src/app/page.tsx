@@ -20,8 +20,9 @@ export default function Home() {
                 Practise the interview before the interview
               </h1>
               <p className="mt-6 max-w-[48ch] text-lg leading-relaxed text-white/85">
-                Choose a role, your skills and a difficulty. Answer a question written for you, and
-                see how your answer scores. The next question gets harder or easier to match, and a final report shows what to work on.
+                Choose a role, your skills and a difficulty. Answer questions written for you, one
+                after another, like in a real interview. Each one gets harder or easier to match
+                your last answer, and a final report shows your scores and what to work on.
               </p>
               <Link href="/start" className={`${limeButton} mt-9 text-lg`}>
                 Start interview

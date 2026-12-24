@@ -12,7 +12,14 @@ export type Evaluation = {
   improvementPoints: string[];
 };
 
-export type Answer = { id: string; text: string; evaluation: Evaluation | null };
+export type EvaluationStatus = "PENDING" | "COMPLETED";
+
+export type Answer = {
+  id: string;
+  text: string;
+  evaluationStatus: EvaluationStatus;
+  evaluation: Evaluation | null; // null while scoring is pending
+};
 
 export type Question = {
   id: string;
@@ -42,4 +49,8 @@ export type Report = {
   suggestions: string[];
 };
 
-export type AnswerResult = { answerId: string; evaluation: Evaluation | null };
+export type AnswerResult = {
+  answerId: string;
+  evaluationStatus: EvaluationStatus;
+  evaluation: Evaluation | null;
+};

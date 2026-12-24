@@ -90,7 +90,13 @@ export function toEvaluationView(evaluation: Evaluation) {
 }
 
 function toAnswerView({ id, text, submittedAt, evaluation }: NonNullable<QuestionRow["answer"]>) {
-  return { id, text, submittedAt, evaluation: evaluation && toEvaluationView(evaluation) };
+  return {
+    id,
+    text,
+    submittedAt,
+    evaluationStatus: evaluation ? ("COMPLETED" as const) : ("PENDING" as const),
+    evaluation: evaluation && toEvaluationView(evaluation),
+  };
 }
 
 /** Lists exactly which fields the browser receives. */

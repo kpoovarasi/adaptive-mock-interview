@@ -6,7 +6,7 @@ import { POST } from "@/app/api/interviews/[sessionId]/answers/route";
 import { ApiError } from "@/lib/api/errors";
 import { COOKIE_NAME, createToken } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { createSession, findOwnedSession } from "@/lib/services/sessions";
+import { createSession, findOwnedSession, toSessionView } from "@/lib/services/sessions";
 
 // Replaces Gemini. Replies still go through the real schema.
 const generateJson = vi.hoisted(() => vi.fn());
@@ -152,6 +152,19 @@ describe("POST answers", () => {
     expect(a.body).toEqual(b.body);
     const answerId = a.body.answerId;
     expect(await db.evaluation.count({ where: { answerId } })).toBe(1);
+  });
+
+  it("includes the evaluation in the session, so the review page can show it", async () => {
+    const interview = await startInterview();
+    await answer(interview);
+    const view = async () => {
+      const session = await findOwnedSession(interview.sessionId, studentId);
+      return toSessionView(session!).questions[0].answer;
+    };
+    expect(await view()).toMatchObject({
+      evaluationStatus: "COMPLETED",
+      evaluation: { ...reply, totalScore: 7.7 },
+    });
   });
 
   it("does not score a pending answer after the interview has ended", async () => {

@@ -107,7 +107,7 @@ export function ReportView() {
           Start another interview
         </Link>
         <Link href={`/interview/${sessionId}`} className={secondaryButton}>
-          Review my answers
+          Review my answers and feedback
         </Link>
       </div>
     </article>

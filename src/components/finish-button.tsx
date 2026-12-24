@@ -3,17 +3,15 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { callApi, toFailure } from "@/lib/client-api";
-import { ErrorNotice, primaryButton, secondaryButton } from "./ui";
+import { ErrorNotice, secondaryButton } from "./ui";
 
-/** Ends the interview and opens the report. */
+/** Ends the interview early and opens the report. */
 export function FinishButton({
   sessionId,
   label,
-  primary = false,
 }: {
   sessionId: string;
   label: string;
-  primary?: boolean;
 }) {
   const router = useRouter();
   const [problem, setProblem] = useState("");
@@ -36,7 +34,7 @@ export function FinishButton({
     <div className="grid justify-items-start gap-3">
       <button
         type="button"
-        className={primary ? primaryButton : secondaryButton}
+        className={secondaryButton}
         disabled={isPending}
         onClick={finish}
       >
