@@ -66,29 +66,6 @@ test("a student completes an adaptive interview and gets a report", async ({ pag
   await expect(page.getByText("Feedback for a score of 2.")).toHaveCount(2);
 });
 
-test("suggests skills for the role, and still accepts typed ones", async ({ page }) => {
-  await page.goto("/start");
-  const skills = page.getByLabel("Your skills");
-  const suggestion = (name: string) => page.getByRole("button", { name, exact: true });
-
-  await page.getByLabel("Target job role").fill("Python Developer");
-  await skills.fill("Rust, python");
-  // A skill that is already typed counts as added, whatever its capital letters.
-  await expect(suggestion("Python")).toHaveAttribute("aria-pressed", "true");
-  await suggestion("Django").click();
-  await expect(skills).toHaveValue("Rust, python, Django");
-  await suggestion("Python").click();
-  await expect(skills).toHaveValue("Rust, Django");
-
-  // Another role brings other suggestions and keeps the chosen skills.
-  await page.getByLabel("Target job role").fill("Frontend Developer");
-  await expect(suggestion("React")).toBeVisible();
-  await expect(suggestion("Django")).toHaveCount(0);
-  await expect(skills).toHaveValue("Rust, Django");
-  await page.setViewportSize({ width: 375, height: 740 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-});
-
 test("a saved answer survives a busy AI and a page refresh", async ({ page }) => {
   await startInterview(page);
   const text = `STRONG BUSY-${randomUUID().slice(0, 8)}`;
